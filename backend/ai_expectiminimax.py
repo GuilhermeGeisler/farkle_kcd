@@ -1,35 +1,22 @@
 """
 ai_expectiminimax.py
 ────────────────────
-IA para o Farkle usando Expectiminimax com Monte Carlo nos nós de chance.
+IA para o Farkle usando Expectiminimax + Monte Carlo.
 
-Estrutura da árvore de decisão:
-────────────────────────────────────────────────────────────────
-  MAX_NODE  →  escolhe a melhor ação (bancar OU rolar)
-      └── CHANCE_NODE  →  valor esperado sobre todas as rolagens possíveis
-              ├── bust  →  0  (perde pontos do turno)
-              └── score →  MAX_NODE no estado resultante
-────────────────────────────────────────────────────────────────
+Por que esse algoritmo?
+  O Farkle tem dois tipos de "nós":
+    - Nós MAX: onde a IA escolhe entre BANCAR ou ROLAR.
+    - Nós CHANCE: onde a sorte decide o resultado da rolagem.
+  O Expectiminimax mistura os dois: maximização nos nós de decisão,
+  e média ponderada (valor esperado) nos nós de chance.
+  Como a árvore de possibilidades é enorme, usamos Monte Carlo para
+  estimar o valor esperado em cada nó de chance.
 
-Heurísticas de risco incorporadas:
-  • Agressividade adaptativa: IA arrisca mais quando está atrás no placar
-  • Conservadorismo: IA banca com segurança quando está perto da vitória
-  • Ajuste por dados restantes: probabilidade de bust pré-calculada
-  • Margem de decisão configurável (BANK_MARGIN) evita oscilação
-
-Reflexão sobre algoritmos:
-  O Expectiminimax é o mais adequado porque o Farkle é um jogo estocástico
-  com decisões do jogador (nós MAX) intercaladas com eventos aleatórios (nós
-  CHANCE — as rolagens). Um Minimax puro ignoraria a aleatoriedade; um Monte
-  Carlo puro não teria a estrutura de decisão adversarial. O Expectiminimax
-  captura ambos: raciocina sobre o que fazer *em cada possível resultado* da
-  rolagem, ponderando pela probabilidade de cada outcome.
-
-  O Monte Carlo Tree Search (MCTS) seria uma alternativa válida: em vez de
-  avaliar todos os nós, amostraria trajetórias completas e construiria a
-  árvore de forma adaptativa — especialmente útil se a profundidade fosse
-  muito maior (mais níveis de decisão). Com profundidade 3 e 300 simulações
-  por nó, o Expectiminimax + MC já converge bem para este jogo.
+A IA decide:
+  1. Rolou os dados, guardou todos que pontuam (estratégia esfomeada kkkkkk).
+  2. Calcula EV(bancar) = pontuação total atual (incluindo turn_score).
+  3. Calcula EV(rolar) através da árvore Expectiminimax.
+  4. Se EV(rolar) > EV(bancar) + margem, rola; senão, banca.
 """
 
 from __future__ import annotations
@@ -37,71 +24,45 @@ import math
 import logging
 from typing import Tuple
 
-from config import (
-    TARGET_SCORE,
-    EXPECTIMINIMAX_DEPTH,
-    MONTE_CARLO_SIMULATIONS,
-    BANK_MARGIN,
-)
+from config import TARGET_SCORE, EXPECTIMINIMAX_DEPTH, MONTE_CARLO_SIMULATIONS, BANK_MARGIN
 from game_logic import FarkleRules, GameState
 from utils import roll_dice, clone_game_state
 
 log = logging.getLogger(__name__)
 
-
-# ─── Pré-computação de probabilidades ────────────────────────────────────────
+# --- Pré-computação das probabilidades de bust (Farkle) -----------------
 
 def _precompute_bust_probabilities(n_sims: int = 5000) -> dict[int, float]:
-    """
-    Estima P(bust | n_dados) via Monte Carlo na inicialização.
-    Usado para logging e para a heurística de ajuste de risco.
-    """
-    probs: dict[int, float] = {}
+    """Roda milhares de simulações para estimar a chance de não pontuar com N dados.
+       Essas probabilidades são usadas apenas para log e para heurísticas de risco."""
+    probs = {}
     for n in range(1, 7):
-        busts = sum(
-            1 for _ in range(n_sims)
-            if FarkleRules.is_bust(roll_dice(n))
-        )
+        busts = 0
+        for _ in range(n_sims):
+            if FarkleRules.is_bust(roll_dice(n)):
+                busts += 1
         probs[n] = busts / n_sims
     return probs
 
-
-# Calculado uma vez no import do módulo
-BUST_PROB: dict[int, float] = _precompute_bust_probabilities()
+# Calculado uma única vez quando o módulo é carregado
+BUST_PROB = _precompute_bust_probabilities()
 log.info("Probabilidades de bust pré-computadas: %s",
          {k: f"{v:.2%}" for k, v in BUST_PROB.items()})
 
-
-# ─── IA Expectiminimax ────────────────────────────────────────────────────────
+# --- Classe da IA -------------------------------------------------------
 
 class ExpectiminimaxAI:
-    """
-    Agente de IA para o Farkle baseado em Expectiminimax.
-
-    A cada turno, o agente:
-      1. Rola os dados.
-      2. Guarda todos os dados que pontuam (estratégia gulosa no keep).
-      3. Decide entre BANCAR (garantir pontos) ou ROLAR (buscar mais).
-
-    A decisão é tomada pelo método `decide()`, que constrói uma árvore
-    Expectiminimax com nós MAX (decisões) e CHANCE (rolagens aleatórias),
-    usando Monte Carlo para aproximar o valor esperado dos nós de chance.
-    """
-
     def __init__(self, depth: int = EXPECTIMINIMAX_DEPTH):
         self.depth = depth
 
-    # ── Função de Avaliação (folha da árvore) ─────────────────────────────────
-
     def _evaluate(self, state: GameState) -> float:
         """
-        Heurística terminal: quanto vale este estado para a IA?
-
-        Raciocínio:
-          • Base: pontuação total que a IA teria se bancasse agora
-          • Bônus enorme se isso já garante a vitória
-          • Penalidade se a IA estiver muito na frente (incentiva conservadorismo)
-          • Bônus se estiver atrás (incentiva agressividade)
+        Função heurística para nós folha da árvore.
+        Quanto vale um estado para a IA?
+        Base = pontuação total que a IA teria se bancasse agora.
+        Bônus enorme se isso já for vitória.
+        Ajustes de risco: se estiver na frente, penaliza (incentiva conservadorismo);
+        se estiver atrás, bonifica (incentiva agressividade).
         """
         ai_total    = state.scores['ai'] + state.turn_score
         player_total = state.scores['player']
@@ -109,57 +70,49 @@ class ExpectiminimaxAI:
 
         value = float(ai_total)
 
-        # Vitória iminente: banco imediato vale tudo
         if ai_total >= TARGET_SCORE:
-            return value + 100_000.0
+            return value + 100_000.0   # Vitória certa, valor altíssimo
 
-        # Ajuste de risco por posição no placar
+        # Ajusta conforme a vantagem/desvantagem
         if lead > 1000:
-            value *= 0.85    # na frente: ser conservador
+            value *= 0.85      # muito na frente → conservador
         elif lead < -600:
-            value *= 1.20    # atrás: arriscar mais
+            value *= 1.20      # muito atrás → agressivo
         elif lead < -200:
-            value *= 1.10    # levemente atrás: um pouco mais agressivo
+            value *= 1.10
 
         return value
 
-    # ── Nó MAX: a IA escolhe a melhor ação ────────────────────────────────────
-
     def _max_node(self, state: GameState, depth: int) -> float:
         """
-        Nó MAX da árvore Expectiminimax.
-        A IA decide entre BANCAR (valor certo) ou ROLAR (valor esperado).
-        Retorna o valor do melhor caminho.
+        Nó MAX: a IA escolhe a melhor ação entre BANCAR e ROLAR.
+        Retorna o valor (pontuação esperada) do melhor caminho.
         """
         ai_total = state.scores['ai'] + state.turn_score
 
-        # Bancar já garante vitória → valor máximo
         if ai_total >= TARGET_SCORE:
-            return 1_000_000.0
+            return 1_000_000.0   # já venceu, qualquer coisa é irrelevante
 
         # Valor de bancar agora (certo)
         bank_value = float(ai_total)
 
-        # Valor esperado de continuar rolando (incerto)
+        # Valor esperado de rolar (incerto)
         roll_value = -math.inf
         if depth > 0 and state.remaining_dice > 0:
             roll_value = self._chance_node(state, state.remaining_dice, depth - 1)
         elif depth > 0 and state.remaining_dice == 0:
-            # Hot dice: todos os dados marcaram → rolar 6 novamente
+            # Hot dice: todos os 6 dados foram guardados, rola 6 novamente
             roll_value = self._chance_node(state, 6, depth - 1)
 
         return max(bank_value, roll_value)
 
-    # ── Nó CHANCE: valor esperado sobre todas as rolagens ─────────────────────
-
     def _chance_node(self, state: GameState, remaining_dice: int, depth: int) -> float:
         """
-        Nó CHANCE da árvore Expectiminimax.
-        Aproxima E[valor | rolar `remaining_dice` dados] via Monte Carlo.
-
-        Para cada simulação:
-          • Se bust → contribuição = 0 (perde o turno)
-          • Se marca pontos → contribuição = MAX_NODE no estado resultante
+        Nó CHANCE: calcula o valor esperado de rolar 'remaining_dice' dados.
+        Usa Monte Carlo: simula várias rolagens, para cada uma:
+          - Se for bust, contribui com 0.
+          - Se pontuar, avança para o próximo nó MAX (com o estado atualizado).
+        A média das simulações é o valor esperado.
         """
         if depth < 0 or remaining_dice <= 0:
             return self._evaluate(state)
@@ -171,57 +124,50 @@ class ExpectiminimaxAI:
             score, used_idx = FarkleRules.calculate_score(dice)
 
             if score == 0:
-                # Bust: perde todos os pontos do turno
-                total_value += 0.0
+                total_value += 0.0   # bust, perde tudo
             else:
-                # Cria estado filho após guardar os dados que pontuaram
+                # Cria um clone do estado e aplica a guardada dos dados que pontuaram
                 child = clone_game_state(state)
                 child.turn_score += score
                 child.kept_dice.extend(dice[i] for i in used_idx)
 
                 new_rem = remaining_dice - len(used_idx)
                 if new_rem == 0:
-                    new_rem = 6   # Hot dice!
+                    new_rem = 6
                 child.remaining_dice = new_rem
 
-                # Propaga para o próximo nó MAX
                 total_value += self._max_node(child, depth)
 
         return total_value / MONTE_CARLO_SIMULATIONS
 
-    # ── Decisão Principal ─────────────────────────────────────────────────────
-
     def decide(self, state: GameState) -> Tuple[str, str]:
         """
-        Ponto de entrada: decide 'bank' ou 'roll' e retorna justificativa
-        detalhada com os valores de EV usados na decisão.
-
-        Retorna:
-          (ação: 'bank' | 'roll', razão: str com detalhes do raciocínio)
+        Interface principal: decide entre 'bank' ou 'roll' e retorna uma justificativa
+        para exibir no frontend.
         """
-        ai_total   = state.scores['ai'] + state.turn_score
+        ai_total = state.scores['ai'] + state.turn_score
         player_total = state.scores['player']
-        rem_dice   = state.remaining_dice if state.remaining_dice > 0 else 6
+        rem_dice = state.remaining_dice if state.remaining_dice > 0 else 6
 
-        # ── Casos especiais triviais ─────────────────────────────────────────
+        # Casos triviais (não precisa de árvore)
         if state.remaining_dice == 0:
             return 'roll', '🔥 Hot dice! Todos os dados marcaram — rolar 6 novamente.'
 
         if ai_total >= TARGET_SCORE:
             return 'bank', f'🏆 Vitória garantida com {ai_total} pts! Bancar imediatamente.'
 
-        # ── Expectiminimax ───────────────────────────────────────────────────
+        # Calcula os valores esperados via Expectiminimax
         ev_bank = float(ai_total)
         ev_roll = self._chance_node(state, rem_dice, self.depth - 1)
 
-        # Guarda no estado para exibir no frontend
+        # Guarda para mostrar no frontend
         state.last_ev_bank = ev_bank
         state.last_ev_roll = ev_roll
 
         bust_pct = BUST_PROB.get(rem_dice, 0.5) * 100
-        lead     = ai_total - player_total
+        lead = ai_total - player_total
 
-        # ── Lógica de decisão com margem configurável ────────────────────────
+        # Decisão com margem de segurança (evita oscilações)
         if ev_roll > ev_bank + BANK_MARGIN:
             reason = (
                 f'📈 EV[rolar]={ev_roll:.0f} > EV[bancar]={ev_bank:.0f} '
