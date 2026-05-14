@@ -1,0 +1,1 @@
+# Torna o diretório backend um pacote Python.

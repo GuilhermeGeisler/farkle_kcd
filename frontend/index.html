@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Farkle — Kingdom Come: Deliverance</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=Cinzel:wght@400;600;700&family=Cinzel+Decorative:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="game-container">
+
+    <!-- ═══════════════ CABEÇALHO ═══════════════ -->
+    <header>
+        <div class="title-orn">✦ ✦ ✦</div>
+        <h1>FARKLE</h1>
+        <div class="subtitle">Kingdom Come: Deliverance &mdash; 4000 pts para vencer</div>
+        <div class="header-line"></div>
+    </header>
+
+    <!-- ═══════════════ PLACAR ═══════════════ -->
+    <div class="scoreboard" role="region" aria-label="Placar">
+        <div class="score-card" id="card-player">
+            <div class="score-name">⚔ JOGADOR</div>
+            <div class="score-value" id="score-player" aria-live="polite">0</div>
+            <div class="score-progress" role="progressbar" aria-valuemin="0" aria-valuemax="4000" aria-valuenow="0">
+                <div class="score-progress-bar" id="bar-player"></div>
+            </div>
+            <div class="score-target">Meta: 4.000</div>
+        </div>
+
+        <div class="vs-divider" aria-hidden="true">VS</div>
+
+        <div class="score-card" id="card-ai">
+            <div class="score-name">🤖 IA &mdash; Expectiminimax</div>
+            <div class="score-value" id="score-ai" aria-live="polite">0</div>
+            <div class="score-progress" role="progressbar" aria-valuemin="0" aria-valuemax="4000" aria-valuenow="0">
+                <div class="score-progress-bar" id="bar-ai"></div>
+            </div>
+            <div class="score-target">Meta: 4.000</div>
+        </div>
+    </div>
+
+    <!-- ═══════════════ STRIP DE TURNO ═══════════════ -->
+    <div class="turn-strip">
+        <div>
+            <span class="turn-label">🎲 Pontos do Turno</span>
+            <span class="turn-value" id="turn-score" aria-live="polite">0</span>
+        </div>
+        <div>
+            <span class="turn-label">⚡ Dados Restantes</span>
+            <span class="turn-value" id="remaining-dice">6</span>
+        </div>
+    </div>
+
+    <!-- ═══════════════ MENSAGEM ═══════════════ -->
+    <div class="message-banner" id="message" role="status" aria-live="assertive">
+        Conectando ao servidor...
+    </div>
+
+    <!-- ═══════════════ MESA DE DADOS ═══════════════ -->
+    <section class="dice-table" aria-label="Mesa de dados">
+        <div class="dice-label" id="dice-table-label">MESA DE DADOS &mdash; clique para selecionar</div>
+        <div class="dice-row" id="dice-row" role="group" aria-labelledby="dice-table-label"></div>
+
+        <!-- Dados guardados no turno -->
+        <div class="kept-section" id="kept-section" style="display:none">
+            <div class="dice-label">🔒 DADOS GUARDADOS NESTE TURNO</div>
+            <div class="dice-row" id="kept-row"></div>
+        </div>
+
+        <!-- Indicador de risco de bust -->
+        <div class="bust-indicator" id="bust-indicator" style="display:none" aria-live="polite"></div>
+    </section>
+
+    <!-- ═══════════════ CONTROLES ═══════════════ -->
+    <div class="controls" role="group" aria-label="Ações do jogador">
+        <button class="btn btn-roll" id="btn-roll" aria-label="Rolar os dados">🎲 Rolar</button>
+        <button class="btn btn-bank" id="btn-bank" disabled aria-label="Bancar pontos">🏛 Bancar</button>
+        <button class="btn btn-new"  id="btn-new"  aria-label="Iniciar novo jogo">↺ Novo Jogo</button>
+    </div>
+
+    <!-- ═══════════════ PAINEL DA IA ═══════════════ -->
+    <section class="ai-panel" aria-label="Raciocínio da IA">
+        <div class="ev-title">🧠 Decisão da IA — Expectiminimax + Monte Carlo</div>
+        <div id="ai-decision-log" class="decision-log" aria-live="polite">
+            <em>Aguardando o turno da IA...</em>
+        </div>
+    </section>
+
+    <!-- ═══════════════ LOG DA IA ═══════════════ -->
+    <section class="ai-log" aria-label="Histórico de turnos da IA">
+        <div class="ai-log-title">📜 DIÁRIO DA IA</div>
+        <div id="ai-log-entries">
+            <em>Nenhum turno registrado ainda.</em>
+        </div>
+    </section>
+
+</div><!-- .game-container -->
+
+<!-- ═══════════════ OVERLAY DE VITÓRIA ═══════════════ -->
+<div class="overlay" id="win-overlay" role="dialog" aria-modal="true" aria-labelledby="win-title">
+    <div class="win-box">
+        <div class="win-icon" id="win-icon" aria-hidden="true">🏆</div>
+        <div class="win-title" id="win-title">VITÓRIA!</div>
+        <div class="win-subtitle" id="win-subtitle"></div>
+        <button class="btn btn-roll" id="play-again">Jogar novamente</button>
+    </div>
+</div>
+
+<!-- Scripts ES Modules -->
+<script src="js/api.js" type="module"></script>
+<script src="js/diceRenderer.js" type="module"></script>
+<script src="js/uiManager.js" type="module"></script>
+<script src="js/app.js" type="module"></script>
+
+</body>
+</html>
